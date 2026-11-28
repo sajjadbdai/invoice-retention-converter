@@ -1,0 +1,681 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="description" content="Free in-browser tool that converts invoices showing Deduction (retention+VAT) into (Less) Retention with VAT recalculated. Files never leave your computer.">
+<title>Invoice Retention Converter</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { font-family: Arial, sans-serif; padding: 24px; background: #f5f5f5; min-height: 100vh; }
+  h1 { font-size: 20px; font-weight: 600; margin-bottom: 6px; color: #1a1a1a; }
+  .subtitle { font-size: 13px; color: #666; margin-bottom: 20px; line-height: 1.5; }
+  .card { background: #fff; border: 1px solid #e0e0e0; border-radius: 12px; padding: 24px; max-width: 620px; margin: 0 auto 24px; }
+  .drop-zone { border: 2px dashed #ccc; border-radius: 8px; padding: 32px 20px; text-align: center; cursor: pointer; transition: background 0.15s, border-color 0.15s; }
+  .drop-zone:hover,.drop-zone.over { background: #f0f4ff; border-color: #4a7cf7; }
+  .drop-zone .icon { font-size: 36px; margin-bottom: 10px; }
+  .drop-zone p { color: #555; font-size: 14px; margin-bottom: 4px; }
+  .drop-zone small { color: #999; font-size: 12px; }
+  #fileInput { display: none; }
+  .file-info { display: none; align-items: center; gap: 10px; padding: 10px 14px; background: #f7f7f7; border-radius: 8px; margin-top: 12px; font-size: 13px; color: #333; }
+  .file-info .fname { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .file-info .fsize { color: #999; font-size: 12px; flex-shrink: 0; }
+  .btn { display: inline-flex; align-items: center; gap: 6px; padding: 10px 20px; border-radius: 8px; font-size: 13px; font-weight: 500; cursor: pointer; border: 1px solid #ddd; background: #fff; color: #333; transition: background 0.1s, transform 0.1s; }
+  .btn:hover { background: #f5f5f5; }
+  .btn:active { transform: scale(0.98); }
+  .btn:disabled { opacity: 0.5; cursor: not-allowed; transform: none; }
+  .btn-primary { background: #4a7cf7; border-color: #3a6ce7; color: #fff; }
+  .btn-primary:hover { background: #3a6ce7; }
+  .btn-success { background: #22c55e; border-color: #16a34a; color: #fff; }
+  .btn-success:hover { background: #16a34a; }
+  .btn-warn { background: #f59e0b; border-color: #d97706; color: #fff; }
+  .btn-warn:hover { background: #d97706; }
+  .status { display: none; margin-top: 14px; padding: 10px 14px; border-radius: 8px; font-size: 13px; align-items: center; gap: 8px; }
+  .status.info    { background: #eff6ff; color: #1d4ed8; display: flex; }
+  .status.error   { background: #fef2f2; color: #dc2626; display: flex; }
+  .status.success { background: #f0fdf4; color: #16a34a; display: flex; }
+  .status.warn    { background: #fffbeb; color: #92400e; display: flex; }
+  .spinner { display: inline-block; width: 14px; height: 14px; flex-shrink: 0; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: spin 0.7s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  .btn-row { display: flex; gap: 10px; justify-content: flex-end; margin-top: 14px; flex-wrap: wrap; }
+  #manualPanel { display: none; margin-top: 16px; background: #fffbeb; border: 1px solid #fcd34d; border-radius: 10px; padding: 18px; }
+  #manualPanel h3 { font-size: 14px; font-weight: 600; color: #78350f; margin-bottom: 4px; }
+  #manualPanel p  { font-size: 12px; color: #92400e; margin-bottom: 14px; line-height: 1.5; }
+  .field-row { display: flex; gap: 12px; flex-wrap: wrap; margin-bottom: 12px; }
+  .field { flex: 1; min-width: 140px; }
+  .field label { display: block; font-size: 12px; font-weight: 600; color: #555; margin-bottom: 4px; }
+  .field input { width: 100%; padding: 8px 10px; border: 1px solid #ddd; border-radius: 6px; font-size: 13px; }
+  .field input:focus { outline: none; border-color: #4a7cf7; box-shadow: 0 0 0 2px #eff6ff; }
+  .field small { display: block; font-size: 11px; color: #999; margin-top: 3px; }
+  .rule-box { background: #fffbeb; border: 1px solid #fcd34d; border-radius: 8px; padding: 12px 16px; font-size: 12px; color: #92400e; line-height: 1.6; margin-top: 12px; }
+  .rule-box strong { color: #78350f; }
+  #resultSection { display: none; max-width: 860px; margin: 0 auto; }
+  .result-actions { display: flex; gap: 10px; margin-bottom: 12px; flex-wrap: wrap; }
+  #previewImg { width: 100%; border: 1px solid #ddd; border-radius: 8px; display: block; }
+</style>
+</head>
+<body>
+
+<div class="card">
+  <h1>📄 Invoice Retention Converter</h1>
+  <p class="subtitle">
+    Converts invoices showing <strong>Deduction (retention+VAT)</strong> into the correct format
+    showing <strong>(Less) Retention</strong> separately, with VAT recalculated on the net amount.
+    Original formatting, fonts, and layout are preserved exactly.
+  </p>
+
+  <div class="drop-zone" id="dropZone" onclick="document.getElementById('fileInput').click()">
+    <div class="icon">📂</div>
+    <p>Drop your PDF invoice here</p>
+    <small>or click to browse &nbsp;•&nbsp; processed entirely in your browser</small>
+  </div>
+  <input type="file" id="fileInput" accept="application/pdf" onchange="onFile(this.files[0])">
+
+  <div class="file-info" id="fileInfo">
+    <span>📕</span>
+    <span class="fname" id="fileName"></span>
+    <span class="fsize" id="fileSize"></span>
+  </div>
+
+  <div class="rule-box">
+    <strong>Output order:</strong> Gross Amount → (Less) Retention → Taxable Amount → VALUE ADDED TAX → Total Amount<br><br>
+    <strong>Rule:</strong> If VAT &gt; 0%: Retention = Deduction ÷ (1 + VAT%) &nbsp;•&nbsp; If VAT = 0%: Retention = full Deduction
+  </div>
+
+  <div id="manualPanel">
+    <h3>⚠ Some values could not be auto-detected</h3>
+    <p>Please verify or fill in the values below, then click <strong>Apply &amp; Convert</strong>.</p>
+    <div class="field-row">
+      <div class="field">
+        <label>Total Value (before VAT)</label>
+        <input type="number" id="mTotalValue" step="0.001" placeholder="e.g. 1050.000">
+      </div>
+      <div class="field">
+        <label>VAT Rate (%)</label>
+        <input type="number" id="mVatRate" step="0.01" placeholder="e.g. 10">
+      </div>
+    </div>
+    <div class="field-row">
+      <div class="field">
+        <label>Deduction Amount <span style="color:#dc2626">*</span></label>
+        <input type="number" id="mDeduction" step="0.001" placeholder="e.g. 115.500">
+        <small>The deduction shown in original invoice (includes VAT if applicable)</small>
+      </div>
+      <div class="field">
+        <label>Discount</label>
+        <input type="number" id="mDiscount" step="0.001" placeholder="0.000" value="0">
+      </div>
+    </div>
+    <div class="btn-row" style="justify-content:flex-start">
+      <button class="btn btn-warn" onclick="applyManual()">✓ Apply &amp; Convert</button>
+    </div>
+  </div>
+
+  <div class="status" id="status"></div>
+  <details id="debugPanel" style="display:none;margin:8px 0;font-size:12px;background:#f8f9fa;border:1px solid #ccc;border-radius:6px;padding:8px 12px">
+    <summary style="cursor:pointer;font-weight:600;color:#333">🔍 Detection diagnostics</summary>
+    <pre id="debugText" style="margin:8px 0 0;white-space:pre-wrap;font-size:11px;line-height:1.6"></pre>
+  </details>
+
+  <div class="btn-row">
+    <button class="btn" id="resetBtn" onclick="doReset()" style="display:none">↺ Reset</button>
+    <button class="btn btn-primary" id="convertBtn" onclick="doConvert()" disabled>✦ Convert Invoice</button>
+  </div>
+</div>
+
+<div id="resultSection">
+  <div class="result-actions">
+    <button class="btn btn-success" id="dlBtn" onclick="doDL()">⬇ Download PDF</button>
+    <button class="btn" onclick="doPrint()">🖨 Print</button>
+  </div>
+  <img id="previewImg" alt="Converted invoice preview">
+</div>
+
+<script>
+pdfjsLib.GlobalWorkerOptions.workerSrc =
+  'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+
+let selFile = null, resultCanvas = null, resultCanvases = [], extractedItems = [], extractedVals = {};
+
+const dz = document.getElementById('dropZone');
+dz.addEventListener('dragover', e => { e.preventDefault(); dz.classList.add('over'); });
+dz.addEventListener('dragleave', () => dz.classList.remove('over'));
+dz.addEventListener('drop', e => {
+  e.preventDefault(); dz.classList.remove('over');
+  const f = e.dataTransfer.files[0];
+  if (f && f.type === 'application/pdf') onFile(f);
+});
+
+function onFile(f) {
+  selFile = f;
+  document.getElementById('fileName').textContent = f.name;
+  document.getElementById('fileSize').textContent = (f.size / 1024).toFixed(1) + ' KB';
+  document.getElementById('fileInfo').style.display = 'flex';
+  document.getElementById('convertBtn').disabled = false;
+  document.getElementById('resetBtn').style.display = 'inline-flex';
+  document.getElementById('manualPanel').style.display = 'none';
+  setSt('', '', false);
+}
+
+function doReset() {
+  selFile = null; resultCanvas = null; resultCanvases = []; extractedItems = []; extractedVals = {};
+  document.getElementById('fileInfo').style.display = 'none';
+  document.getElementById('convertBtn').disabled = true;
+  document.getElementById('resetBtn').style.display = 'none';
+  document.getElementById('resultSection').style.display = 'none';
+  document.getElementById('manualPanel').style.display = 'none';
+  document.getElementById('fileInput').value = '';
+  setSt('', '', false);
+}
+
+function setSt(cls, msg, show = true, spin = false) {
+  const el = document.getElementById('status');
+  if (!show) { el.style.display = 'none'; return; }
+  el.className = 'status ' + cls; el.style.display = 'flex';
+  el.innerHTML = spin ? `<span class="spinner"></span>&nbsp;${msg}` : `<span>${msg}</span>`;
+}
+
+const fmt3 = n => {
+  const parts = Number(n).toFixed(3).split('.');
+  parts[0] = parts[0].replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+  return parts.join('.');
+};
+const pf   = s => parseFloat((s || '0').toString().replace(/,/g, '')) || 0;
+
+// ── Detect values from PDF text ──────────────────────────────────────────────
+function detectValues(items, text) {
+  const flat = text.replace(/\n/g, ' ');
+
+  // VAT rate
+  let vatRate = 0;
+  const vatM = flat.match(/VALUE ADDED TAX\s*@\s*([\d.]+)\s*%/i) || flat.match(/VAT\s*@\s*([\d.]+)\s*%/i);
+  if (vatM) vatRate = parseFloat(vatM[1]);
+  if (!vatRate) {
+    const vi = items.find(i => /VALUE ADDED TAX/i.test(i.str));
+    if (vi) { const m = vi.str.match(/@\s*([\d.]+)/); if (m) vatRate = parseFloat(m[1]); }
+  }
+
+  // Gross Amount (total+VAT in format-1 style)
+  let grossAmt = 0;
+  const gaM = flat.match(/Gross Amount\s*:?\s*([\d,]+\.\d+)/i);
+  if (gaM) { grossAmt = pf(gaM[1]); }
+  else {
+    const gi = items.find(i => /gross amount/i.test(i.str));
+    if (gi) {
+      const n = gi.str.match(/([\d,]+\.\d+)/);
+      if (n) grossAmt = pf(n[1]);
+      else {
+        const rv = items.filter(i => Math.abs(i.y - gi.y) <= 4 && i !== gi);
+        const ni = rv.find(i => /^[\d,]+\.\d+$/.test(i.str));
+        if (ni) grossAmt = pf(ni.str);
+      }
+    }
+  }
+
+  let totalValue = grossAmt;
+  if (vatRate > 0 && grossAmt > 0) totalValue = Math.round(grossAmt / (1 + vatRate / 100) * 1000) / 1000;
+
+  // Also capture the raw first-label value (Total Value or Sales Amount) so applyPatches
+  // can use it as the retention-percentage base independently of totalValue.
+  // (totalValue = grossAmt/1.1 is correct for newTax; firstLabelValue is correct for retPct.)
+  let firstLabelValue = 0;
+  // Require ':' in same row (tol 10) — avoids matching column headers which have no colon
+  const firstLabelItem = items.find(i =>
+    /^(sales amount|total value)$/i.test(i.str) &&
+    items.some(j => j.str === ':' && Math.abs(j.y - i.y) <= 10)
+  );
+  if (firstLabelItem) {
+    const flSamePg = items.filter(i => !i.page || !firstLabelItem.page || i.page === firstLabelItem.page);
+    const flRow = flSamePg.filter(i => Math.abs(i.y - firstLabelItem.y) <= 5 && i !== firstLabelItem);
+    const flVal = flRow.find(i => /^[\d,]+\.\d+$/.test(i.str));
+    if (flVal) firstLabelValue = pf(flVal.str);
+  }
+
+  // Deduction — try multiple methods
+  let ded = 0;
+  const d1 = flat.match(/deduction\s*[\(\s]*\s*([\d,]+\.\d+)/i);
+  if (d1) ded = pf(d1[1]);
+  if (!ded) {
+    const di = items.find(i => /deduction/i.test(i.str));
+    if (di) {
+      const n = di.str.match(/([\d,]+\.\d+)/);
+      if (n) { ded = pf(n[1]); }
+      else {
+        const sr = items.filter(i => Math.abs(i.y - di.y) <= 4 && i !== di);
+        const ni = sr.find(i => /^[\d,]+\.\d+$/.test(i.str));
+        if (ni) ded = pf(ni.str);
+        else {
+          const nb = items.filter(i => Math.abs(i.y - di.y) <= 14 && /^[\d,]+\.\d+$/.test(i.str))
+            .sort((a, b) => Math.abs(a.y - di.y) - Math.abs(b.y - di.y));
+          if (nb.length) ded = pf(nb[0].str);
+        }
+      }
+    }
+  }
+
+  let discount = 0;
+  const dm = flat.match(/Discount\s*:?\s*([\d,]+\.\d+)/i);
+  if (dm) discount = pf(dm[1]);
+  if (!discount) {
+    // Position-based fallback: find "Discount" label item and look for its value at the same y
+    const discLbl = items.find(i => /^discount$/i.test(i.str));
+    if (discLbl) {
+      const samePg  = items.filter(i => !i.page || !discLbl.page || i.page === discLbl.page);
+      const discRow = samePg.filter(i => Math.abs(i.y - discLbl.y) <= 8 && i !== discLbl && i.str !== ':');
+      const discVal = discRow.find(i => /^[\d,]+\.\d+$/.test(i.str));
+      if (discVal) discount = pf(discVal.str);
+    }
+  }
+
+  return { vatRate, grossAmt, totalValue, firstLabelValue, ded, discount };
+}
+
+// ── Main flow ────────────────────────────────────────────────────────────────
+async function doConvert() {
+  if (!selFile) return;
+  document.getElementById('convertBtn').disabled = true;
+  document.getElementById('manualPanel').style.display = 'none';
+  setSt('info', 'Loading PDF…', true, true);
+  try {
+    const ab = await selFile.arrayBuffer();
+    const pdfDoc = await pdfjsLib.getDocument({ data: ab }).promise;
+    const numPages = pdfDoc.numPages;
+    const SCALE = 3;
+
+    const perPageCanvases = [], perPageVps = [], perPageItems = [];
+    let allItems = [];
+    for (let p = 1; p <= numPages; p++) {
+      setSt('info', `Rendering page ${p} of ${numPages}…`, true, true);
+      const page = await pdfDoc.getPage(p);
+      const vp   = page.getViewport({ scale: SCALE });
+      const cvs  = document.createElement('canvas');
+      cvs.width  = vp.width; cvs.height = vp.height;
+      await page.render({ canvasContext: cvs.getContext('2d'), viewport: vp }).promise;
+      perPageCanvases.push(cvs); perPageVps.push(vp);
+      const tc    = await page.getTextContent();
+      const items = tc.items.filter(i => i.str && i.str.trim())
+        .map(i => ({ str: i.str.trim(), x: i.transform[4], y: i.transform[5],
+                     h: Math.abs(i.height), w: i.width, fontName: i.fontName || '', page: p }));
+      perPageItems.push(items);
+      allItems = allItems.concat(items);
+    }
+
+    setSt('info', 'Extracting values…', true, true);
+    extractedItems = allItems;
+    const text = allItems.map(i => i.str).join('\n');
+    extractedVals  = detectValues(allItems, text);
+
+    if (extractedVals.totalValue) document.getElementById('mTotalValue').value = fmt3(extractedVals.totalValue);
+    if (extractedVals.vatRate)    document.getElementById('mVatRate').value    = extractedVals.vatRate;
+    if (extractedVals.ded)        document.getElementById('mDeduction').value  = fmt3(extractedVals.ded);
+    if (extractedVals.discount)   document.getElementById('mDiscount').value   = fmt3(extractedVals.discount);
+
+    let patchIdx = numPages - 1;
+    for (let p = numPages - 1; p >= 0; p--) {
+      const pg = perPageItems[p];
+      if (pg.some(i => /deduction/i.test(i.str)) ||
+          pg.some(i => /^(total value|sales amount)$/i.test(i.str) &&
+                       pg.some(j => j.str === ':' && Math.abs(j.y - i.y) <= 10))) {
+        patchIdx = p; break;
+      }
+    }
+
+    window._pendingCanvases     = perPageCanvases;
+    window._pendingVps          = perPageVps;
+    window._pendingPerPageItems = perPageItems;
+    window._patchIdx            = patchIdx;
+    window._pendingCanvas       = perPageCanvases[patchIdx];
+    window._pendingVp           = perPageVps[patchIdx];
+
+    (function(){
+      const v = extractedVals, rb = v.vatRate>0 ? Math.round(v.ded/(1+v.vatRate/100)*1000)/1000 : v.ded;
+      const rBase = (v.firstLabelValue > 0 ? v.firstLabelValue - (v.discount||0) : v.totalValue);
+      document.getElementById('debugText').textContent = [
+        'Pages: '+numPages+'  Patch page: '+(patchIdx+1),
+        'grossAmt: '+v.grossAmt+'  totalValue: '+v.totalValue+'  firstLabelValue: '+v.firstLabelValue,
+        'ded: '+v.ded+'  discount: '+v.discount+'  vatRate: '+v.vatRate+'%',
+        'retBase: '+rb+'  retPctBase: '+rBase+'  retPct: '+(rBase>0?Math.round(rb/rBase*10000)/100:'?')+'%',
+      ].join('\n');
+      document.getElementById('debugPanel').style.display = 'block';
+    })();
+
+    if (!extractedVals.ded) {
+      document.getElementById('manualPanel').style.display = 'block';
+      setSt('warn', '⚠️ Deduction amount not detected — please enter it above then click Apply & Convert.', true);
+      document.getElementById('convertBtn').disabled = false;
+      return;
+    }
+
+    setSt('info', 'Patching invoice…', true, true);
+    const patched = await applyPatches(
+      perPageCanvases[patchIdx], perPageVps[patchIdx], perPageItems[patchIdx], extractedVals, allItems);
+    perPageCanvases[patchIdx] = patched;
+    showResult(perPageCanvases);
+  } catch (e) {
+    setSt('error', '✗ ' + e.message);
+    document.getElementById('convertBtn').disabled = false;
+  }
+}
+
+async function applyManual() {
+  const tv  = parseFloat(document.getElementById('mTotalValue').value) || extractedVals.totalValue || 0;
+  const vr  = parseFloat(document.getElementById('mVatRate').value)    || extractedVals.vatRate    || 0;
+  const ded = parseFloat(document.getElementById('mDeduction').value)  || 0;
+  const dis = parseFloat(document.getElementById('mDiscount').value)   || 0;
+  if (!ded) { alert('Please enter the Deduction amount.'); return; }
+  const vals = { vatRate: vr, totalValue: tv, grossAmt: extractedVals.grossAmt, ded, discount: dis };
+  setSt('info', 'Patching invoice…', true, true);
+  document.getElementById('manualPanel').style.display = 'none';
+  try {
+    const canvases  = window._pendingCanvases  || [window._pendingCanvas];
+    const vps       = window._pendingVps       || [window._pendingVp];
+    const pageItems = window._pendingPerPageItems || [extractedItems];
+    const idx       = window._patchIdx ?? (canvases.length - 1);
+    const patched   = await applyPatches(canvases[idx], vps[idx], pageItems[idx], vals, extractedItems);
+    canvases[idx]   = patched;
+    showResult(canvases);
+  } catch (e) { setSt('error', '✗ ' + e.message); }
+}
+
+function showResult(canvases) {
+  resultCanvases = Array.isArray(canvases) ? canvases : [canvases];
+  resultCanvas   = resultCanvases[resultCanvases.length - 1];
+  const GAP = 12, W = resultCanvases[0].width;
+  const totalH = resultCanvases.reduce((s,c) => s + c.height, 0) + GAP*(resultCanvases.length-1);
+  const combined = document.createElement('canvas');
+  combined.width = W; combined.height = totalH;
+  const cx = combined.getContext('2d');
+  cx.fillStyle = '#ccc'; cx.fillRect(0,0,W,totalH);
+  let y = 0;
+  for (const c of resultCanvases) { cx.drawImage(c,0,y); y += c.height+GAP; }
+  document.getElementById('previewImg').src = combined.toDataURL('image/jpeg', 0.92);
+  document.getElementById('resultSection').style.display = 'block';
+  document.getElementById('resultSection').scrollIntoView({ behavior: 'smooth', block: 'start' });
+  const pg = resultCanvases.length;
+  setSt('success', `✔ Invoice converted! (${pg} page${pg>1?'s':''})`);
+}
+
+
+// ── Core patch engine ────────────────────────────────────────────────────────
+async function applyPatches(canvas, vp, items, vals, detectionItems) {
+  detectionItems = detectionItems || items; // use all-pages items for column detection if provided
+  const SCALE = 3;
+  const ctx = canvas.getContext('2d');
+  const { vatRate, totalValue, firstLabelValue, ded, discount = 0, grossAmt = 0 } = vals;
+  const vr       = vatRate / 100;
+  const retBase  = vr > 0 ? Math.round(ded / (1 + vr) * 1000) / 1000 : ded;
+  // retPctBase: use first-label value minus discount as the base for the retention percentage.
+  // Format A ('Total Value'):  base = Total Value − Discount
+  // Format B ('Sales Amount'): base = Sales Amount − Discount
+  // Falls back to totalValue if firstLabelValue not available.
+  // Base for the retention %: pre-VAT value.
+  // Preferred: summary "Total Value"/"Sales Amount" minus discount (same-page, colon-checked).
+  // Fallback: totalValue (= grossAmt / (1+VAT%)), so VAT is never included in the base.
+  const _flBase = firstLabelValue > 0 ? firstLabelValue - (discount || 0) : 0;
+  const retPctBase = (_flBase > 0 ? _flBase : totalValue) || totalValue;
+  const retPct   = Math.round(retBase / retPctBase * 100 * 100) / 100;
+  const retPctStr = Math.abs(retPct - Math.round(retPct)) < 0.01 ? String(Math.round(retPct)) : retPct.toFixed(1);
+  const newTax   = Math.round((totalValue - retBase) * 1000) / 1000;  // totalValue keeps its correct role here
+  const newVat   = Math.round(newTax * vr * 1000) / 1000;
+
+  const cX = x => x * SCALE;
+  const cY = y => vp.height - y * SCALE;
+
+  function erase(x, y, w, h, ph = 2, pw = 2) {
+    ctx.fillStyle = '#fff';
+    ctx.fillRect(cX(x) - pw, cY(y) - h * SCALE - ph, w * SCALE + pw * 2, h * SCALE + ph * 3);
+  }
+
+  function eraseRow(yCtr, tol = 4, extra = 5) {
+    const row = items.filter(i => Math.abs(i.y - yCtr) <= tol);
+    if (!row.length) return;
+    const x0 = Math.min(...row.map(i => i.x));
+    const x1 = Math.max(...row.map(i => i.x + i.w));
+    const fh = Math.max(...row.map(i => i.h));
+    ctx.fillStyle = '#fff';
+    ctx.fillRect(cX(x0) - extra, cY(yCtr) - fh * SCALE - extra, (x1 - x0) * SCALE + extra * 2, fh * SCALE + extra * 3);
+  }
+
+  const rowOf = (y, tol = 4) => items.filter(i => Math.abs(i.y - y) <= tol).sort((a, b) => a.x - b.x);
+
+  // ── Detect font family from the original PDF ──
+  function detectFont(items) {
+    const ref = items.find(i => /^[\d,]+\.\d{3}$/.test(i.str))
+              || items.find(i => i.str === 'Total Value');
+    const fn = (ref?.fontName || '').toLowerCase().replace(/^[a-z0-9]+\+/, '');
+    if (fn.includes('times') || fn.includes('roman'))   return '"Times New Roman", serif';
+    if (fn.includes('courier'))                          return '"Courier New", monospace';
+    if (fn.includes('calibri'))                          return 'Calibri, Arial, sans-serif';
+    if (fn.includes('tahoma'))                           return 'Tahoma, Arial, sans-serif';
+    if (fn.includes('verdana'))                          return 'Verdana, Arial, sans-serif';
+    if (fn.includes('georgia'))                          return 'Georgia, serif';
+    return 'Arial, sans-serif';
+  }
+  const detectedFont = detectFont(items);
+
+  // ── Get master column positions from the summary section ──
+  //
+  // Key discriminator: the summary "Total Value" / "Sales Amount" row has a STANDALONE ":"
+  // in the same y-band. The items-table column header "Total Value" does NOT (its row has
+  // "Taxable Amt", "S.No." etc. but never a standalone ":"). This reliably picks the
+  // correct instance regardless of how many times the string appears in the PDF.
+  const summaryAnchor = detectionItems.find(i => /^discount$/i.test(i.str));
+
+  const tvItem = (() => {
+    const cands = detectionItems.filter(i => i.str === 'Total Value' || i.str === 'Sales Amount');
+    // Primary: the one whose row contains a standalone ':' (summary row, not table header)
+    const withColon = cands.find(c => {
+      const row = detectionItems.filter(j => Math.abs(j.y - c.y) <= 8);
+      return row.some(j => j.str === ':');
+    });
+    if (withColon) return withColon;
+    // Fallback: closest in y to the Discount label
+    if (summaryAnchor) {
+      return [...cands].sort((a,b) => Math.abs(a.y-summaryAnchor.y) - Math.abs(b.y-summaryAnchor.y))[0];
+    }
+    return cands.find(c =>
+      !items.some(j => Math.abs(j.y-c.y) <= 5 && /^(taxable amt|s\.?no\.?|uom)$/i.test(j.str))
+    ) || cands[0];
+  })();
+
+  // Pull all three column positions directly from the tvItem row — no scanning needed
+  const tvRow = tvItem ? detectionItems.filter(i => Math.abs(i.y - tvItem.y) <= 8).sort((a,b) => a.x-b.x) : [];
+  const tvColon = tvRow.find(i => i.str === ':');
+  const tvVal   = tvRow.find(i => i !== tvItem && i.str !== ':' && /^[\d,]+\.\d+$/.test(i.str));
+
+  const masterLabelX = tvItem?.x   ?? summaryAnchor?.x ?? 280;
+  let masterColonX   = tvColon?.x  ?? null;
+  let masterValRX    = tvVal ? tvVal.x + tvVal.w : null;
+
+  // Fallback 1: Discount row (handles invoices where tvItem row lacks colon/value)
+  if (!masterColonX || !masterValRX) {
+    const discRow = summaryAnchor ? detectionItems.filter(i => Math.abs(i.y-summaryAnchor.y) <= 8) : [];
+    if (!masterColonX) { const dc = discRow.find(i => i.str === ':'); masterColonX = dc?.x ?? null; }
+    if (!masterValRX) {
+      const ri = discRow.filter(i => /^[\d,]+\.\d+$/.test(i.str) || i.str.trim() === ')');
+      if (ri.length) masterValRX = Math.max(...ri.map(i => i.x + i.w));
+    }
+  }
+
+  // Fallback 2: wider scan — use RIGHTMOST colon x (summary colons are always rightmost)
+  if (!masterColonX || !masterValRX) {
+    const anchorY = summaryAnchor?.y ?? tvItem?.y;
+    const scan = anchorY != null
+      ? detectionItems.filter(i => Math.abs(i.y-anchorY) <= 80 && i.x >= masterLabelX - 5)
+      : tvRow;
+    if (!masterColonX) {
+      const cx = scan.filter(i => i.str === ':').map(i => i.x);
+      masterColonX = cx.length ? Math.max(...cx) : null;  // rightmost colon = summary colon column
+    }
+    if (!masterValRX) {
+      const vx = scan.filter(i => /^[\d,]+\.\d+$/.test(i.str) || i.str.trim() === ')').map(i => i.x+i.w);
+      masterValRX = vx.length ? Math.max(...vx) : masterLabelX + 250;
+    }
+  }
+  if (!masterValRX) masterValRX = masterLabelX + 250;
+
+  // ── Calibrate font size by matching the pixel width of a known original value item ──
+  // Use masterValRX to find right-column value items (more reliable than tvVal alone)
+  const rightColItems = detectionItems.filter(i =>
+    masterValRX && Math.abs((i.x + i.w) - masterValRX) < 25 &&
+    /^[\d,]+\.\d+$/.test(i.str)
+  );
+  const refValItem = rightColItems[0] || tvVal;
+
+  let calibratedPx = (refValItem?.h ?? 8) * SCALE; // starting estimate
+  if (refValItem) {
+    const targetW = refValItem.w * SCALE;
+    let testPx = calibratedPx;
+    for (let i = 0; i < 12; i++) {
+      ctx.font = testPx + 'px ' + detectedFont;
+      const mw = ctx.measureText(refValItem.str).width;
+      if (Math.abs(mw - targetW) < 0.3) break;
+      testPx *= targetW / mw;
+    }
+    calibratedPx = testPx;
+  }
+  calibratedPx += 3; // +1 pt (3 canvas px at SCALE=3)
+
+  // ── Write helpers ──
+  // write: draws text at PDF coords using calibrated font
+  function write(str, x, y, align = 'left', bold = false) {
+    ctx.font = (bold ? 'bold ' : '') + calibratedPx + 'px ' + detectedFont;
+    ctx.fillStyle = '#000';
+    ctx.textAlign = align;
+    ctx.fillText(str, cX(x), cY(y));
+    ctx.textAlign = 'left';
+  }
+
+  // writeBracketed: right-aligns the ENTIRE ( numStr ) expression to rightX
+  // Closing ) ends at the same right edge as all other column values — stays within margin.
+  function writeBracketed(numStr, rightX, y) {
+    ctx.font = calibratedPx + 'px ' + detectedFont;
+    ctx.fillStyle = '#000';
+    ctx.textAlign = 'left';
+    const closeStr = ' )';
+    const openStr  = '( ';
+    const closeW   = ctx.measureText(closeStr).width;
+    const numW     = ctx.measureText(numStr).width;
+    const openW    = ctx.measureText(openStr).width;
+    // Lay out right-to-left: ) ends exactly at cX(rightX)
+    const closePx  = cX(rightX) - closeW;
+    const numPx    = closePx - numW;
+    const openPx   = numPx - openW;
+    ctx.fillText(openStr,  openPx,  cY(y));
+    ctx.fillText(numStr,   numPx,   cY(y));
+    ctx.fillText(closeStr, closePx, cY(y));
+  }
+
+  // ── PATCH 1: Handle "Taxable Amount" row in the summary table ──
+  // Format A (has "Total Value"): replace label with "Gross Amount"
+  // Other formats (e.g. "Sales Amount"): erase the row entirely — the correct
+  // Taxable Amount value will be written in the lower section instead
+  const taxAmtLbl = items.find(i => i.str === 'Taxable Amount');
+  const hasTotalValueFormat = items.some(i => i.str === 'Total Value');
+  if (taxAmtLbl) {
+    if (hasTotalValueFormat) {
+      erase(taxAmtLbl.x, taxAmtLbl.y, taxAmtLbl.w, taxAmtLbl.h, 3, 3);
+      write('Gross Amount', taxAmtLbl.x, taxAmtLbl.y);
+    } else {
+      // Erase entire row (label + colon + value) so no stale data shows
+      eraseRow(taxAmtLbl.y, 8, 14);
+    }
+  }
+
+  // ── Find lower section rows ──
+  // refY = y-boundary above which we won't look for lower-section items
+  // For Format A: use the Taxable Amount row (now labelled Gross Amount) as boundary
+  // For other formats (Sales Amount): use Infinity — no 4-col boundary needed
+  const refY = (taxAmtLbl && hasTotalValueFormat) ? taxAmtLbl.y : Infinity;
+  // Exclude items-table VAT row for Format A: only accept vatLbl below the 4-col row
+  const vatLbl  = items.find(i =>
+    /VALUE ADDED TAX/i.test(i.str) &&
+    (!hasTotalValueFormat || !taxAmtLbl || i.y < taxAmtLbl.y)
+  );
+  const gaLower = items.find(i => /gross amount/i.test(i.str) && i.y < refY)
+               || items.find(i => /Gross Amount\s*:.*[\d,]+\.\d+/i.test(i.str));
+  const roItem  = items.find(i => /round off/i.test(i.str));
+  const dedItem = items.find(i => /deduction/i.test(i.str));
+
+  const lowerYs = [...new Set(
+    [vatLbl?.y, gaLower?.y, roItem?.y, dedItem?.y].filter(y => y != null)
+  )].sort((a, b) => b - a);
+
+  // Erase all lower section rows — use tolerance 8 to catch label/colon/value at slightly different y
+  for (const y of lowerYs) eraseRow(y, 8, 8);
+
+  // ── Write new content in correct order (top → bottom) ──
+  // [0] (Less) Retention  [1] Taxable Amount  [2] VALUE ADDED TAX  [3] erased
+  const lowerLines = [
+    { label: `(Less) Retention ${retPctStr}%`, numValue: fmt3(retBase), isRetention: true },
+    { label: 'Taxable Amount',                 numValue: fmt3(newTax),  isRetention: false },
+    { label: `VALUE ADDED TAX @ ${vatRate} %`, numValue: fmt3(newVat),  isRetention: false },
+  ];
+
+  for (let i = 0; i < Math.min(lowerLines.length, lowerYs.length); i++) {
+    const y = lowerYs[i];
+    const c = lowerLines[i];
+    write(c.label, masterLabelX, y);
+    if (masterColonX) write(':', masterColonX, y);
+    if (c.isRetention) {
+      // Number inside brackets: numValue right-aligns to masterValRX, brackets extend outward
+      writeBracketed(c.numValue, masterValRX, y);
+    } else {
+      write(c.numValue, masterValRX, y, 'right');
+    }
+  }
+
+  return canvas;
+}
+
+// ── Download / Print ─────────────────────────────────────────────────────────
+function addCanvasToPdf(pdf, canvas) {
+  const pw = pdf.internal.pageSize.getWidth(), ph = pdf.internal.pageSize.getHeight();
+  const imgH = pw * canvas.height / canvas.width;
+  if (imgH <= ph) {
+    pdf.addImage(canvas.toDataURL('image/jpeg', 0.97), 'JPEG', 0, 0, pw, imgH);
+  } else {
+    let pos = 0, rem = canvas.height;
+    const sliceH = Math.round(canvas.width * ph / pw);
+    while (rem > 0) {
+      const ch = Math.min(rem, sliceH);
+      const tmp = document.createElement('canvas');
+      tmp.width = canvas.width; tmp.height = ch;
+      tmp.getContext('2d').drawImage(canvas, 0, pos, canvas.width, ch, 0, 0, canvas.width, ch);
+      pdf.addImage(tmp.toDataURL('image/jpeg', 0.97), 'JPEG', 0, 0, pw, ch / canvas.width * pw);
+      pos += ch; rem -= ch; if (rem > 0) pdf.addPage();
+    }
+  }
+}
+
+function doDL() {
+  const canvases = resultCanvases.length ? resultCanvases : (resultCanvas ? [resultCanvas] : []);
+  if (!canvases.length) return;
+  const btn = document.getElementById('dlBtn');
+  btn.disabled = true; const orig = btn.innerHTML;
+  btn.innerHTML = '<span class="spinner"></span> Saving…';
+  try {
+    const { jsPDF } = window.jspdf;
+    const pdf = new jsPDF({ orientation: 'portrait', unit: 'mm', format: [420, 594] });
+    canvases.forEach((c, i) => { if (i > 0) pdf.addPage(); addCanvasToPdf(pdf, c); });
+    const name = (selFile?.name || 'invoice').replace(/\.pdf$/i, '').replace(/[^a-z0-9_\-]/gi, '_');
+    pdf.save(name + '_converted.pdf');
+  } catch (e) { alert('PDF save failed: ' + e.message); }
+  btn.disabled = false; btn.innerHTML = orig;
+}
+
+function doPrint() {
+  const canvases = resultCanvases.length ? resultCanvases : (resultCanvas ? [resultCanvas] : []);
+  if (!canvases.length) return;
+  const { jsPDF } = window.jspdf;
+  const pdf = new jsPDF({ orientation: 'portrait', unit: 'mm', format: [420, 594] });
+  canvases.forEach((c, i) => { if (i > 0) pdf.addPage(); addCanvasToPdf(pdf, c); });
+  window.open(URL.createObjectURL(pdf.output('blob')), '_blank');
+}
+
+</script>
+<p style="text-align:center;font-size:12px;color:#888;margin-top:24px">Made by <a href="https://www.sajjadbd.com" style="color:#4a7cf7">Mohammed Sajjad</a> &nbsp;•&nbsp; Your PDF is processed in your browser and never uploaded.</p>
+</body>
+</html>
